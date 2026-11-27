@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Daigaku Timer Noturno (iOS 9)</title>
+<title>Daigaku Timer 24h (iOS 9)</title>
 <style>
   * {
     -webkit-box-sizing: border-box;
@@ -96,6 +96,11 @@
   button.primary {
     background: #38854d;
     border-color: #38854d;
+    font-weight: bold;
+  }
+  button.return-btn {
+    background: #2b5b84;
+    border-color: #3875a8;
     font-weight: bold;
   }
   button.danger {
@@ -200,12 +205,13 @@
 <body>
 <div class="container">
   <div class="header">
-    <span class="badge" id="step-badge">Etapa 1 de 10 • Pré-sinal</span>
-    <h1 id="phase-title">Aviso de Preparação (Yorei)</h1>
-    <div class="timer" id="display">02:00</div>
-    <div class="subtitle-box" id="subtitle">Toque em "Iniciar" para sincronizar com a hora atual ou escolha um horário abaixo.</div>
+    <span class="badge" id="step-badge">Etapa 1 de 13 • Carregando</span>
+    <h1 id="phase-title">Sincronizando Horário</h1>
+    <div class="timer" id="display">00:00</div>
+    <div class="subtitle-box" id="subtitle">Toque em "Iniciar" para sincronizar com a hora atual, ativar o áudio e iniciar a contagem.</div>
     <div class="controls">
       <button class="primary" onclick="startTimer()">▶ Iniciar</button>
+      <button class="return-btn" id="btn-return" style="display:none;" onclick="returnToSchedule()">↩ Retornar ao Cronograma</button>
       <button onclick="pauseTimer()">⏸ Pausar</button>
       <button onclick="nextStep(true)">⏭ Próxima Etapa</button>
       <button onclick="resetSchedule()">↺ Reiniciar</button>
@@ -213,7 +219,7 @@
     </div>
   </div>
 
-  <div class="section-title">Grade Horária Noturna (18:53 – 23:00)</div>
+  <div class="section-title">Grade Horária 24 Horas (00:00 – 24:00)</div>
   <div class="schedule-list" id="schedule-list"></div>
 
   <div class="section-title">Sinais Escolares (Disparo Manual • 30 min com retorno)</div>
@@ -241,26 +247,31 @@
 
 <script>
   var currentStep = 1;
-  var timeLeft = 120;
+  var timeLeft = 0;
+  var stepEndTimestamp = 0;
   var isRunning = false;
   var isManualBlock = false;
   var timerId = null;
   var chimeTimeout = null;
   var sharedAudioCtx = null;
+  var whiteNoiseStarted = false;
   var activeUtterance = null;
   var audioUnlocked = false;
 
   var stepsData = [
-    { step: 1, start: "18:53", end: "18:55", startMin: 18*60+53, endMin: 18*60+55, mins: 2,  eventId: 1, ord: null,       label: "Pré-sinal (Yorei)",       title: "Aviso de Preparação" },
-    { step: 2, start: "18:55", end: "19:00", startMin: 18*60+55, endMin: 19*60,    mins: 5,  eventId: 2, ord: null,       label: "Yoru no Kai",             title: "Abertura do Período Noturno" },
-    { step: 3, start: "19:00", end: "19:50", startMin: 19*60,    endMin: 19*60+50, mins: 50, eventId: 3, ord: "primeiro", label: "1º Tempo (1-Gen)",        title: "1º Tempo de Aula" },
-    { step: 4, start: "19:50", end: "20:00", startMin: 19*60+50, endMin: 20*60,    mins: 10, eventId: 4, ord: null,       label: "Kyūkei",                  title: "Intervalo" },
-    { step: 5, start: "20:00", end: "20:50", startMin: 20*60,    endMin: 20*60+50, mins: 50, eventId: 3, ord: "segundo",  label: "2º Tempo (2-Gen)",        title: "2º Tempo de Aula" },
-    { step: 6, start: "20:50", end: "21:00", startMin: 20*60+50, endMin: 21*60,    mins: 10, eventId: 4, ord: null,       label: "Kyūkei",                  title: "Intervalo" },
-    { step: 7, start: "21:00", end: "21:50", startMin: 21*60,    endMin: 21*60+50, mins: 50, eventId: 3, ord: "terceiro", label: "3º Tempo (3-Gen)",        title: "3º Tempo de Aula" },
-    { step: 8, start: "21:50", end: "22:00", startMin: 21*60+50, endMin: 22*60,    mins: 10, eventId: 4, ord: null,       label: "Kyūkei",                  title: "Intervalo" },
-    { step: 9, start: "22:00", end: "22:45", startMin: 22*60,    endMin: 22*60+45, mins: 45, eventId: 3, ord: "quarto",   label: "4º Tempo (4-Gen)",        title: "4º Tempo de Aula" },
-    { step: 10, start: "22:45", end: "23:00", startMin: 22*60+45, endMin: 23*60,   mins: 15, eventId: 6, ord: null,       label: "Kaeri no Kai / Gekō",     title: "Encerramento e Saída" }
+    { step: 1,  start: "00:00", end: "18:53", startMin: 0,        endMin: 18*60+53, mins: 1133, eventId: 0, ord: null,       label: "Período Diurno / Aguardo", title: "Aguardando Período Noturno" },
+    { step: 2,  start: "18:53", end: "18:55", startMin: 18*60+53, endMin: 18*60+55, mins: 2,    eventId: 1, ord: null,       label: "Pré-sinal (Yorei)",        title: "Aviso de Preparação" },
+    { step: 3,  start: "18:55", end: "19:00", startMin: 18*60+55, endMin: 19*60,    mins: 5,    eventId: 2, ord: null,       label: "Yoru no Kai",              title: "Abertura do Período Noturno" },
+    { step: 4,  start: "19:00", end: "19:50", startMin: 19*60,    endMin: 19*60+50, mins: 50,   eventId: 3, ord: "primeiro", label: "1º Tempo (1-Gen)",         title: "1º Tempo de Aula" },
+    { step: 5,  start: "19:50", end: "20:00", startMin: 19*60+50, endMin: 20*60,    mins: 10,   eventId: 4, ord: null,       label: "Kyūkei",                   title: "Intervalo" },
+    { step: 6,  start: "20:00", end: "20:50", startMin: 20*60,    endMin: 20*60+50, mins: 50,   eventId: 3, ord: "segundo",  label: "2º Tempo (2-Gen)",         title: "2º Tempo de Aula" },
+    { step: 7,  start: "20:50", end: "21:00", startMin: 20*60+50, endMin: 21*60,    mins: 10,   eventId: 4, ord: null,       label: "Kyūkei",                   title: "Intervalo" },
+    { step: 8,  start: "21:00", end: "21:50", startMin: 21*60,    endMin: 21*60+50, mins: 50,   eventId: 3, ord: "terceiro", label: "3º Tempo (3-Gen)",         title: "3º Tempo de Aula" },
+    { step: 9,  start: "21:50", end: "22:00", startMin: 21*60+50, endMin: 22*60,    mins: 10,   eventId: 4, ord: null,       label: "Kyūkei",                   title: "Intervalo" },
+    { step: 10, start: "22:00", end: "22:45", startMin: 22*60,    endMin: 22*60+45, mins: 45,   eventId: 3, ord: "quarto",   label: "4º Tempo (4-Gen)",         title: "4º Tempo de Aula" },
+    { step: 11, start: "22:45", end: "22:55", startMin: 22*60+45, endMin: 22*60+55, mins: 10,   eventId: 6, ord: null,       label: "Kaeri no Kai",             title: "Reunião de Encerramento" },
+    { step: 12, start: "22:55", end: "23:00", startMin: 22*60+55, endMin: 23*60,    mins: 5,    eventId: 7, ord: null,       label: "Gekō (Hotaru no Hikari)",  title: "Saída e Despedida" },
+    { step: 13, start: "23:00", end: "24:00", startMin: 23*60,    endMin: 24*60,    mins: 60,   eventId: 0, ord: null,       label: "Encerrado / Repouso",      title: "Período Noturno Encerrado" }
   ];
 
   function getAudioCtx() {
@@ -272,6 +283,31 @@
       sharedAudioCtx.resume();
     }
     return sharedAudioCtx;
+  }
+
+  function startBackgroundWhiteNoise() {
+    var ctx = getAudioCtx();
+    if (!ctx || whiteNoiseStarted) return;
+    try {
+      var bufferSize = ctx.sampleRate * 2;
+      var noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+      var output = noiseBuffer.getChannelData(0);
+      for (var i = 0; i < bufferSize; i++) {
+        output[i] = Math.random() * 2 - 1;
+      }
+      var whiteNoise = ctx.createBufferSource();
+      whiteNoise.buffer = noiseBuffer;
+      whiteNoise.loop = true;
+
+      var gainNode = ctx.createGain();
+      gainNode.gain.value = 0.00015;
+
+      whiteNoise.connect(gainNode);
+      gainNode.connect(ctx.destination);
+      if (whiteNoise.start) whiteNoise.start(0);
+      else if (whiteNoise.noteOn) whiteNoise.noteOn(0);
+      whiteNoiseStarted = true;
+    } catch (e) {}
   }
 
   function unlockIOSMedia() {
@@ -287,6 +323,7 @@
       if (osc.stop) osc.stop(0.01);
       else if (osc.noteOff) osc.noteOff(0.01);
     }
+    startBackgroundWhiteNoise();
     if ('speechSynthesis' in window && !audioUnlocked) {
       try {
         var warmup = new SpeechSynthesisUtterance(" ");
@@ -431,7 +468,9 @@
     unlockIOSMedia();
     stopSpeech();
     var ordinal = customOrdinal || document.getElementById('aula-num').value;
-    if (id === 1) {
+    if (id === 0) {
+      document.getElementById('subtitle').innerText = "Fora do horário de aulas noturnas (18:53 – 23:00). Contagem regressiva em andamento.";
+    } else if (id === 1) {
       playShortChime(false, function() {
         speakPT("Atenção, alunos. Faltam dois minutos para o início das aulas noturnas. Por favor, dirijam-se às suas salas, sentem-se em seus lugares e preparem o material.");
       });
@@ -478,11 +517,20 @@
     return "Avulso: Emergência / Terremoto";
   }
 
+  function setReturnButtonVisible(visible) {
+    var btn = document.getElementById('btn-return');
+    if (btn) {
+      btn.style.display = visible ? "inline-block" : "none";
+    }
+  }
+
   function triggerManualEvent(id) {
     unlockIOSMedia();
     pauseTimer();
     isManualBlock = true;
     timeLeft = 30 * 60;
+    stepEndTimestamp = Date.now() + (timeLeft * 1000);
+    setReturnButtonVisible(true);
     var badge = document.getElementById('step-badge');
     badge.className = "badge manual";
     badge.innerText = "Bloco Avulso • 30 min (Retorno Automático)";
@@ -491,7 +539,7 @@
     updateDisplayOnly();
     triggerEvent(id, null);
     isRunning = true;
-    timerId = setInterval(tick, 1000);
+    timerId = setInterval(tick, 500);
   }
 
   function padZero(num) {
@@ -499,10 +547,13 @@
   }
 
   function updateDisplayOnly() {
-    var minutos = padZero(Math.floor(timeLeft / 60));
-    var segundos = padZero(timeLeft % 60);
-    document.getElementById('display').innerText = minutos + ":" + segundos;
-    document.title = minutos + ":" + segundos + " - Daigaku Noturno";
+    var total = timeLeft < 0 ? 0 : timeLeft;
+    var horas = Math.floor(total / 3600);
+    var minutos = padZero(Math.floor((total % 3600) / 60));
+    var segundos = padZero(total % 60);
+    var formatted = (horas > 0) ? (padZero(horas) + ":" + minutos + ":" + segundos) : (minutos + ":" + segundos);
+    document.getElementById('display').innerText = formatted;
+    document.title = formatted + " - Daigaku 24h";
   }
 
   function renderScheduleList() {
@@ -523,7 +574,7 @@
     var info = stepsData[currentStep - 1];
     var badge = document.getElementById('step-badge');
     badge.className = "badge";
-    badge.innerText = "Etapa " + currentStep + " de 10 • " + info.label;
+    badge.innerText = "Etapa " + currentStep + " de " + stepsData.length + " • " + info.label;
     document.getElementById('phase-title').innerText = info.title + " (" + info.start + " – " + info.end + ")";
     updateDisplayOnly();
     renderScheduleList();
@@ -532,40 +583,29 @@
   function selectScheduleStep(stepNumber) {
     unlockIOSMedia();
     pauseTimer();
-    isManualBlock = false;
+    isManualBlock = true;
+    setReturnButtonVisible(true);
     currentStep = stepNumber;
     var info = stepsData[currentStep - 1];
     timeLeft = info.mins * 60;
-    updateUI();
+    stepEndTimestamp = Date.now() + (timeLeft * 1000);
+    var badge = document.getElementById('step-badge');
+    badge.className = "badge manual";
+    badge.innerText = "Simulação Manual • " + info.label;
+    document.getElementById('phase-title').innerText = info.title + " (" + info.start + " – " + info.end + ")";
+    updateDisplayOnly();
+    renderScheduleList();
     triggerEvent(info.eventId, info.ord);
     isRunning = true;
-    timerId = setInterval(tick, 1000);
+    timerId = setInterval(tick, 500);
   }
 
-  function syncToCurrentClock() {
+  function syncToCurrentClock(playAudioNow) {
     var now = new Date();
     var nowTotalSecs = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
-    var firstStartSecs = stepsData[0].startMin * 60;
-    var lastEndSecs = stepsData[stepsData.length - 1].endMin * 60;
 
     isManualBlock = false;
-
-    if (nowTotalSecs < firstStartSecs) {
-      currentStep = 1;
-      timeLeft = stepsData[0].mins * 60;
-      updateUI();
-      triggerEvent(stepsData[0].eventId, stepsData[0].ord);
-      document.getElementById('subtitle').innerText = "Fora do horário noturno (antes das 18:53). Preparado para a Etapa 1.";
-      return;
-    }
-
-    if (nowTotalSecs >= lastEndSecs) {
-      currentStep = stepsData.length;
-      timeLeft = 0;
-      updateUI();
-      triggerEvent(7, null);
-      return;
-    }
+    setReturnButtonVisible(false);
 
     for (var i = 0; i < stepsData.length; i++) {
       var s = stepsData[i];
@@ -574,27 +614,41 @@
       if (nowTotalSecs >= sStart && nowTotalSecs < sEnd) {
         currentStep = s.step;
         timeLeft = sEnd - nowTotalSecs;
+        stepEndTimestamp = Date.now() + (timeLeft * 1000);
         updateUI();
-        triggerEvent(s.eventId, s.ord);
+        if (playAudioNow) {
+          triggerEvent(s.eventId, s.ord);
+        }
         return;
       }
     }
   }
 
-  function tick() {
+  function returnToSchedule() {
+    unlockIOSMedia();
+    pauseTimer();
+    stopSpeech();
+    syncToCurrentClock(true);
     if (timeLeft > 0) {
-      timeLeft--;
+      isRunning = true;
+      timerId = setInterval(tick, 500);
+    }
+  }
+
+  function tick() {
+    if (!isRunning) return;
+    var remaining = Math.ceil((stepEndTimestamp - Date.now()) / 1000);
+    if (remaining > 0) {
+      timeLeft = remaining;
       updateDisplayOnly();
     } else {
-      if (isManualBlock) {
-        pauseTimer();
-        syncToCurrentClock();
-        if (timeLeft > 0) {
-          isRunning = true;
-          timerId = setInterval(tick, 1000);
-        }
-      } else {
-        nextStep(true);
+      timeLeft = 0;
+      updateDisplayOnly();
+      pauseTimer();
+      syncToCurrentClock(true);
+      if (timeLeft > 0) {
+        isRunning = true;
+        timerId = setInterval(tick, 500);
       }
     }
   }
@@ -602,10 +656,10 @@
   function startTimer() {
     unlockIOSMedia();
     pauseTimer();
-    syncToCurrentClock();
+    syncToCurrentClock(true);
     if (timeLeft > 0) {
       isRunning = true;
-      timerId = setInterval(tick, 1000);
+      timerId = setInterval(tick, 500);
     }
   }
 
@@ -621,26 +675,22 @@
     unlockIOSMedia();
     pauseTimer();
     stopSpeech();
-    if (isManualBlock) {
-      syncToCurrentClock();
-      if (autoStart && timeLeft > 0) {
-        isRunning = true;
-        timerId = setInterval(tick, 1000);
-      }
-      return;
-    }
-    if (currentStep < stepsData.length) {
-      currentStep++;
-      var info = stepsData[currentStep - 1];
-      timeLeft = info.mins * 60;
-      updateUI();
-      if (autoStart) {
-        triggerEvent(info.eventId, info.ord);
-        isRunning = true;
-        timerId = setInterval(tick, 1000);
-      }
-    } else {
-      triggerEvent(7, null);
+    isManualBlock = true;
+    setReturnButtonVisible(true);
+    currentStep = (currentStep < stepsData.length) ? (currentStep + 1) : 1;
+    var info = stepsData[currentStep - 1];
+    timeLeft = info.mins * 60;
+    stepEndTimestamp = Date.now() + (timeLeft * 1000);
+    var badge = document.getElementById('step-badge');
+    badge.className = "badge manual";
+    badge.innerText = "Avanço Manual • " + info.label;
+    document.getElementById('phase-title').innerText = info.title + " (" + info.start + " – " + info.end + ")";
+    updateDisplayOnly();
+    renderScheduleList();
+    if (autoStart) {
+      triggerEvent(info.eventId, info.ord);
+      isRunning = true;
+      timerId = setInterval(tick, 500);
     }
   }
 
@@ -648,11 +698,8 @@
     unlockIOSMedia();
     pauseTimer();
     stopSpeech();
-    isManualBlock = false;
-    currentStep = 1;
-    timeLeft = 120;
-    document.getElementById('subtitle').innerText = "Rotina noturna reiniciada.";
-    updateUI();
+    syncToCurrentClock(false);
+    document.getElementById('subtitle').innerText = "Sincronizado com a hora atual. Toque em 'Iniciar' para iniciar a contagem e o áudio.";
   }
 
   if ('speechSynthesis' in window) {
@@ -664,7 +711,7 @@
     } catch (e) {}
   }
 
-  renderScheduleList();
+  syncToCurrentClock(false);
 </script>
 </body>
 </html>
