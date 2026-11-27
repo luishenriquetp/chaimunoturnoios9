@@ -99,9 +99,10 @@
     font-weight: bold;
   }
   button.return-btn {
-    background: #2b5b84;
-    border-color: #3875a8;
+    background: #2a527a;
+    border-color: #3a6ea5;
     font-weight: bold;
+    display: none;
   }
   button.danger {
     background: #b83232;
@@ -205,16 +206,15 @@
 <body>
 <div class="container">
   <div class="header">
-    <span class="badge" id="step-badge">Etapa 1 de 13 • Carregando</span>
-    <h1 id="phase-title">Sincronizando Horário</h1>
+    <span class="badge" id="step-badge">Etapa 1 de 13 • Período Diurno / Aguardo</span>
+    <h1 id="phase-title">Aguardando Período Noturno</h1>
     <div class="timer" id="display">00:00</div>
-    <div class="subtitle-box" id="subtitle">Toque em "Iniciar" para sincronizar com a hora atual, ativar o áudio e iniciar a contagem.</div>
+    <div class="subtitle-box" id="subtitle">Toque em "▶ Iniciar" para ativar o áudio em segundo plano e disparar o sinal do horário atual.</div>
     <div class="controls">
       <button class="primary" onclick="startTimer()">▶ Iniciar</button>
-      <button class="return-btn" id="btn-return" style="display:none;" onclick="returnToSchedule()">↩ Retornar ao Cronograma</button>
       <button onclick="pauseTimer()">⏸ Pausar</button>
+      <button class="return-btn" id="btn-return" onclick="returnToSchedule()">↩ Retornar ao Cronograma</button>
       <button onclick="nextStep(true)">⏭ Próxima Etapa</button>
-      <button onclick="resetSchedule()">↺ Reiniciar</button>
       <button onclick="stopSpeech()">🔇 Silenciar Voz</button>
     </div>
   </div>
@@ -245,34 +245,123 @@
   </div>
 </div>
 
+<!-- Player HTML5 nativo visível no DOM para manter a AVAudioSession do iOS 9 ativa com tela bloqueada -->
+<audio id="ios9-bg-player" loop playsinline webkit-playsinline preload="auto" style="width:1px;height:1px;opacity:0.01;position:fixed;bottom:0;left:0;"></audio>
+
 <script>
   var currentStep = 1;
-  var timeLeft = 0;
-  var stepEndTimestamp = 0;
+  var timeLeft = 120;
   var isRunning = false;
   var isManualBlock = false;
+  var stepEndTimestamp = 0;
   var timerId = null;
   var chimeTimeout = null;
   var sharedAudioCtx = null;
-  var whiteNoiseStarted = false;
   var activeUtterance = null;
   var audioUnlocked = false;
+  var bgAudioStarted = false;
 
+  // GRADE HORARIA 24H EXATA (INALTERADA)
   var stepsData = [
-    { step: 1,  start: "00:00", end: "18:53", startMin: 0,        endMin: 18*60+53, mins: 1133, eventId: 0, ord: null,       label: "Período Diurno / Aguardo", title: "Aguardando Período Noturno" },
-    { step: 2,  start: "18:53", end: "18:55", startMin: 18*60+53, endMin: 18*60+55, mins: 2,    eventId: 1, ord: null,       label: "Pré-sinal (Yorei)",        title: "Aviso de Preparação" },
-    { step: 3,  start: "18:55", end: "19:00", startMin: 18*60+55, endMin: 19*60,    mins: 5,    eventId: 2, ord: null,       label: "Yoru no Kai",              title: "Abertura do Período Noturno" },
-    { step: 4,  start: "19:00", end: "19:50", startMin: 19*60,    endMin: 19*60+50, mins: 50,   eventId: 3, ord: "primeiro", label: "1º Tempo (1-Gen)",         title: "1º Tempo de Aula" },
-    { step: 5,  start: "19:50", end: "20:00", startMin: 19*60+50, endMin: 20*60,    mins: 10,   eventId: 4, ord: null,       label: "Kyūkei",                   title: "Intervalo" },
-    { step: 6,  start: "20:00", end: "20:50", startMin: 20*60,    endMin: 20*60+50, mins: 50,   eventId: 3, ord: "segundo",  label: "2º Tempo (2-Gen)",         title: "2º Tempo de Aula" },
-    { step: 7,  start: "20:50", end: "21:00", startMin: 20*60+50, endMin: 21*60,    mins: 10,   eventId: 4, ord: null,       label: "Kyūkei",                   title: "Intervalo" },
-    { step: 8,  start: "21:00", end: "21:50", startMin: 21*60,    endMin: 21*60+50, mins: 50,   eventId: 3, ord: "terceiro", label: "3º Tempo (3-Gen)",         title: "3º Tempo de Aula" },
-    { step: 9,  start: "21:50", end: "22:00", startMin: 21*60+50, endMin: 22*60,    mins: 10,   eventId: 4, ord: null,       label: "Kyūkei",                   title: "Intervalo" },
-    { step: 10, start: "22:00", end: "22:45", startMin: 22*60,    endMin: 22*60+45, mins: 45,   eventId: 3, ord: "quarto",   label: "4º Tempo (4-Gen)",         title: "4º Tempo de Aula" },
-    { step: 11, start: "22:45", end: "22:55", startMin: 22*60+45, endMin: 22*60+55, mins: 10,   eventId: 6, ord: null,       label: "Kaeri no Kai",             title: "Reunião de Encerramento" },
-    { step: 12, start: "22:55", end: "23:00", startMin: 22*60+55, endMin: 23*60,    mins: 5,    eventId: 7, ord: null,       label: "Gekō (Hotaru no Hikari)",  title: "Saída e Despedida" },
-    { step: 13, start: "23:00", end: "24:00", startMin: 23*60,    endMin: 24*60,    mins: 60,   eventId: 0, ord: null,       label: "Encerrado / Repouso",      title: "Período Noturno Encerrado" }
+    { step: 1,  start: "00:00", end: "18:53", startMin: 0,         endMin: 18*60+53, mins: 1133, eventId: 0, ord: null,       label: "Período Diurno / Aguardo", title: "Aguardando Período Noturno" },
+    { step: 2,  start: "18:53", end: "18:55", startMin: 18*60+53,  endMin: 18*60+55, mins: 2,    eventId: 1, ord: null,       label: "Pré-sinal (Yorei)",        title: "Aviso de Preparação" },
+    { step: 3,  start: "18:55", end: "19:00", startMin: 18*60+55,  endMin: 19*60,    mins: 5,    eventId: 2, ord: null,       label: "Yoru no Kai",              title: "Abertura do Período Noturno" },
+    { step: 4,  start: "19:00", end: "19:50", startMin: 19*60,     endMin: 19*60+50, mins: 50,   eventId: 3, ord: "primeiro", label: "1º Tempo (1-Gen)",         title: "1º Tempo de Aula" },
+    { step: 5,  start: "19:50", end: "20:00", startMin: 19*60+50,  endMin: 20*60,    mins: 10,   eventId: 4, ord: null,       label: "Kyūkei",                   title: "Intervalo" },
+    { step: 6,  start: "20:00", end: "20:50", startMin: 20*60,     endMin: 20*60+50, mins: 50,   eventId: 3, ord: "segundo",  label: "2º Tempo (2-Gen)",         title: "2º Tempo de Aula" },
+    { step: 7,  start: "20:50", end: "21:00", startMin: 20*60+50,  endMin: 21*60,    mins: 10,   eventId: 4, ord: null,       label: "Kyūkei",                   title: "Intervalo" },
+    { step: 8,  start: "21:00", end: "21:50", startMin: 21*60,     endMin: 21*60+50, mins: 50,   eventId: 3, ord: "terceiro", label: "3º Tempo (3-Gen)",         title: "3º Tempo de Aula" },
+    { step: 9,  start: "21:50", end: "22:00", startMin: 21*60+50,  endMin: 22*60,    mins: 10,   eventId: 4, ord: null,       label: "Kyūkei",                   title: "Intervalo" },
+    { step: 10, start: "22:00", end: "22:45", startMin: 22*60,     endMin: 22*60+45, mins: 45,   eventId: 3, ord: "quarto",   label: "4º Tempo (4-Gen)",         title: "4º Tempo de Aula" },
+    { step: 11, start: "22:45", end: "22:55", startMin: 22*60+45,  endMin: 22*60+55, mins: 10,   eventId: 6, ord: null,       label: "Kaeri no Kai",             title: "Reunião de Encerramento" },
+    { step: 12, start: "22:55", end: "23:00", startMin: 22*60+55,  endMin: 23*60,    mins: 5,    eventId: 7, ord: null,       label: "Gekō (Hotaru no Hikari)",  title: "Saída e Despedida" },
+    { step: 13, start: "23:00", end: "24:00", startMin: 23*60,     endMin: 24*60,    mins: 60,   eventId: 0, ord: null,       label: "Encerrado / Repouso",      title: "Período Noturno Encerrado" }
   ];
+
+  // Gera WAV PCM 16-bit de 10 segundos com ruido branco leve em Base64 puro (Data URI)
+  // No iOS 9, Safari exige Data URI ou URL real (Blob URL falha em loop quando a tela bloqueia)
+  // e exige duracao >= 5s para o SpringBoard registrar como faixa de musica ativa na Lock Screen.
+  function createKeepAliveWavDataUri() {
+    var sampleRate = 8000;
+    var durationSec = 10;
+    var numSamples = sampleRate * durationSec;
+    var dataSize = numSamples * 2;
+    var totalSize = 44 + dataSize;
+    var bytes = new Array(totalSize);
+
+    function writeStr(offset, str) {
+      for (var i = 0; i < str.length; i++) {
+        bytes[offset + i] = str.charCodeAt(i) & 0xff;
+      }
+    }
+    function writeU32(offset, val) {
+      bytes[offset]     = val & 0xff;
+      bytes[offset + 1] = (val >> 8) & 0xff;
+      bytes[offset + 2] = (val >> 16) & 0xff;
+      bytes[offset + 3] = (val >> 24) & 0xff;
+    }
+    function writeU16(offset, val) {
+      bytes[offset]     = val & 0xff;
+      bytes[offset + 1] = (val >> 8) & 0xff;
+    }
+
+    writeStr(0, "RIFF");
+    writeU32(4, 36 + dataSize);
+    writeStr(8, "WAVE");
+    writeStr(12, "fmt ");
+    writeU32(16, 16);
+    writeU16(20, 1);          // PCM
+    writeU16(22, 1);          // Mono
+    writeU32(24, sampleRate);
+    writeU32(28, sampleRate * 2);
+    writeU16(32, 2);
+    writeU16(34, 16);
+    writeStr(36, "data");
+    writeU32(40, dataSize);
+
+    // Amplitude bem baixa (~0.8% da escala) para ser quase inaudivel mas nao ser descartado como silencio pelo iOS 9
+    var pos = 44;
+    for (var s = 0; s < numSamples; s++) {
+      var sample = Math.floor((Math.random() * 2 - 1) * 260);
+      bytes[pos++] = sample & 0xff;
+      bytes[pos++] = (sample >> 8) & 0xff;
+    }
+
+    // Codifica em Base64 manualmente (100% compativel com iOS 9)
+    var chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    var b64 = "";
+    for (var j = 0; j < totalSize; j += 3) {
+      var b1 = bytes[j];
+      var b2 = (j + 1 < totalSize) ? bytes[j + 1] : 0;
+      var b3 = (j + 2 < totalSize) ? bytes[j + 2] : 0;
+
+      var e1 = b1 >> 2;
+      var e2 = ((b1 & 3) << 4) | (b2 >> 4);
+      var e3 = ((b2 & 15) << 2) | (b3 >> 6);
+      var e4 = b3 & 63;
+
+      b64 += chars.charAt(e1) + chars.charAt(e2) +
+             ((j + 1 < totalSize) ? chars.charAt(e3) : "=") +
+             ((j + 2 < totalSize) ? chars.charAt(e4) : "=");
+    }
+    return "data:audio/wav;base64," + b64;
+  }
+
+  function startIOS9BackgroundAudio() {
+    var player = document.getElementById('ios9-bg-player');
+    if (!player) return;
+    if (!bgAudioStarted) {
+      player.src = createKeepAliveWavDataUri();
+      player.volume = 0.15;
+      player.loop = true;
+      bgAudioStarted = true;
+    }
+    if (player.paused) {
+      try {
+        player.play();
+      } catch (e) {}
+    }
+  }
 
   function getAudioCtx() {
     var AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -285,32 +374,8 @@
     return sharedAudioCtx;
   }
 
-  function startBackgroundWhiteNoise() {
-    var ctx = getAudioCtx();
-    if (!ctx || whiteNoiseStarted) return;
-    try {
-      var bufferSize = ctx.sampleRate * 2;
-      var noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-      var output = noiseBuffer.getChannelData(0);
-      for (var i = 0; i < bufferSize; i++) {
-        output[i] = Math.random() * 2 - 1;
-      }
-      var whiteNoise = ctx.createBufferSource();
-      whiteNoise.buffer = noiseBuffer;
-      whiteNoise.loop = true;
-
-      var gainNode = ctx.createGain();
-      gainNode.gain.value = 0.00015;
-
-      whiteNoise.connect(gainNode);
-      gainNode.connect(ctx.destination);
-      if (whiteNoise.start) whiteNoise.start(0);
-      else if (whiteNoise.noteOn) whiteNoise.noteOn(0);
-      whiteNoiseStarted = true;
-    } catch (e) {}
-  }
-
   function unlockIOSMedia() {
+    startIOS9BackgroundAudio();
     var ctx = getAudioCtx();
     if (ctx && !audioUnlocked) {
       var osc = ctx.createOscillator();
@@ -323,7 +388,6 @@
       if (osc.stop) osc.stop(0.01);
       else if (osc.noteOff) osc.noteOff(0.01);
     }
-    startBackgroundWhiteNoise();
     if ('speechSynthesis' in window && !audioUnlocked) {
       try {
         var warmup = new SpeechSynthesisUtterance(" ");
@@ -337,6 +401,9 @@
 
   function playNote(ctx, freq, startOffset, duration, type, vol) {
     if (!ctx) return;
+    if (ctx.state === 'suspended') {
+      ctx.resume();
+    }
     var osc = ctx.createOscillator();
     var gain = ctx.createGain();
     osc.type = type || 'sine';
@@ -464,12 +531,15 @@
     }
   }
 
-  function triggerEvent(id, customOrdinal) {
+  function triggerEvent(id, customOrdinal, customStepObj) {
     unlockIOSMedia();
     stopSpeech();
     var ordinal = customOrdinal || document.getElementById('aula-num').value;
     if (id === 0) {
-      document.getElementById('subtitle').innerText = "Fora do horário de aulas noturnas (18:53 – 23:00). Contagem regressiva em andamento.";
+      var labelTexto = customStepObj ? customStepObj.title : "Período fora do horário noturno";
+      playShortChime(true, function() {
+        speakPT(labelTexto + ". O sistema está ativo em ciclo de 24 horas e tocará automaticamente no próximo horário programado.");
+      });
     } else if (id === 1) {
       playShortChime(false, function() {
         speakPT("Atenção, alunos. Faltam dois minutos para o início das aulas noturnas. Por favor, dirijam-se às suas salas, sentem-se em seus lugares e preparem o material.");
@@ -517,10 +587,10 @@
     return "Avulso: Emergência / Terremoto";
   }
 
-  function setReturnButtonVisible(visible) {
+  function updateReturnButton() {
     var btn = document.getElementById('btn-return');
     if (btn) {
-      btn.style.display = visible ? "inline-block" : "none";
+      btn.style.display = isManualBlock ? 'inline-block' : 'none';
     }
   }
 
@@ -529,15 +599,15 @@
     pauseTimer();
     isManualBlock = true;
     timeLeft = 30 * 60;
-    stepEndTimestamp = Date.now() + (timeLeft * 1000);
-    setReturnButtonVisible(true);
+    stepEndTimestamp = Date.now() + timeLeft * 1000;
     var badge = document.getElementById('step-badge');
     badge.className = "badge manual";
     badge.innerText = "Bloco Avulso • 30 min (Retorno Automático)";
     document.getElementById('phase-title').innerText = getManualTitle(id);
+    updateReturnButton();
     renderScheduleList();
     updateDisplayOnly();
-    triggerEvent(id, null);
+    triggerEvent(id, null, null);
     isRunning = true;
     timerId = setInterval(tick, 500);
   }
@@ -546,12 +616,18 @@
     return num < 10 ? "0" + num : "" + num;
   }
 
+  function formatSeconds(totalSec) {
+    var hrs = Math.floor(totalSec / 3600);
+    var mins = Math.floor((totalSec % 3600) / 60);
+    var secs = totalSec % 60;
+    if (hrs > 0) {
+      return padZero(hrs) + ":" + padZero(mins) + ":" + padZero(secs);
+    }
+    return padZero(mins) + ":" + padZero(secs);
+  }
+
   function updateDisplayOnly() {
-    var total = timeLeft < 0 ? 0 : timeLeft;
-    var horas = Math.floor(total / 3600);
-    var minutos = padZero(Math.floor((total % 3600) / 60));
-    var segundos = padZero(total % 60);
-    var formatted = (horas > 0) ? (padZero(horas) + ":" + minutos + ":" + segundos) : (minutos + ":" + segundos);
+    var formatted = formatSeconds(timeLeft);
     document.getElementById('display').innerText = formatted;
     document.title = formatted + " - Daigaku 24h";
   }
@@ -576,6 +652,7 @@
     badge.className = "badge";
     badge.innerText = "Etapa " + currentStep + " de " + stepsData.length + " • " + info.label;
     document.getElementById('phase-title').innerText = info.title + " (" + info.start + " – " + info.end + ")";
+    updateReturnButton();
     updateDisplayOnly();
     renderScheduleList();
   }
@@ -584,18 +661,18 @@
     unlockIOSMedia();
     pauseTimer();
     isManualBlock = true;
-    setReturnButtonVisible(true);
     currentStep = stepNumber;
     var info = stepsData[currentStep - 1];
     timeLeft = info.mins * 60;
-    stepEndTimestamp = Date.now() + (timeLeft * 1000);
+    stepEndTimestamp = Date.now() + timeLeft * 1000;
     var badge = document.getElementById('step-badge');
     badge.className = "badge manual";
-    badge.innerText = "Simulação Manual • " + info.label;
+    badge.innerText = "Manual • Etapa " + currentStep + " (" + info.label + ")";
     document.getElementById('phase-title').innerText = info.title + " (" + info.start + " – " + info.end + ")";
+    updateReturnButton();
     updateDisplayOnly();
     renderScheduleList();
-    triggerEvent(info.eventId, info.ord);
+    triggerEvent(info.eventId, info.ord, info);
     isRunning = true;
     timerId = setInterval(tick, 500);
   }
@@ -605,7 +682,7 @@
     var nowTotalSecs = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
 
     isManualBlock = false;
-    setReturnButtonVisible(false);
+    updateReturnButton();
 
     for (var i = 0; i < stepsData.length; i++) {
       var s = stepsData[i];
@@ -614,42 +691,62 @@
       if (nowTotalSecs >= sStart && nowTotalSecs < sEnd) {
         currentStep = s.step;
         timeLeft = sEnd - nowTotalSecs;
-        stepEndTimestamp = Date.now() + (timeLeft * 1000);
+        stepEndTimestamp = Date.now() + timeLeft * 1000;
         updateUI();
         if (playAudioNow) {
-          triggerEvent(s.eventId, s.ord);
+          triggerEvent(s.eventId, s.ord, s);
         }
         return;
       }
     }
-  }
 
-  function returnToSchedule() {
-    unlockIOSMedia();
-    pauseTimer();
-    stopSpeech();
-    syncToCurrentClock(true);
-    if (timeLeft > 0) {
-      isRunning = true;
-      timerId = setInterval(tick, 500);
+    currentStep = 1;
+    timeLeft = (stepsData[0].endMin * 60) - nowTotalSecs;
+    if (timeLeft < 0) timeLeft = 60;
+    stepEndTimestamp = Date.now() + timeLeft * 1000;
+    updateUI();
+    if (playAudioNow) {
+      triggerEvent(stepsData[0].eventId, stepsData[0].ord, stepsData[0]);
     }
   }
 
   function tick() {
     if (!isRunning) return;
-    var remaining = Math.ceil((stepEndTimestamp - Date.now()) / 1000);
-    if (remaining > 0) {
-      timeLeft = remaining;
-      updateDisplayOnly();
-    } else {
-      timeLeft = 0;
-      updateDisplayOnly();
-      pauseTimer();
-      syncToCurrentClock(true);
-      if (timeLeft > 0) {
+    startIOS9BackgroundAudio();
+
+    if (isManualBlock) {
+      var remainingManual = Math.ceil((stepEndTimestamp - Date.now()) / 1000);
+      if (remainingManual > 0) {
+        timeLeft = remainingManual;
+        updateDisplayOnly();
+      } else {
+        pauseTimer();
+        syncToCurrentClock(true);
         isRunning = true;
         timerId = setInterval(tick, 500);
       }
+      return;
+    }
+
+    var now = new Date();
+    var nowTotalSecs = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
+    var activeStepObj = stepsData[0];
+    for (var i = 0; i < stepsData.length; i++) {
+      if (nowTotalSecs >= stepsData[i].startMin * 60 && nowTotalSecs < stepsData[i].endMin * 60) {
+        activeStepObj = stepsData[i];
+        break;
+      }
+    }
+
+    if (activeStepObj.step !== currentStep) {
+      currentStep = activeStepObj.step;
+      timeLeft = (activeStepObj.endMin * 60) - nowTotalSecs;
+      updateUI();
+      triggerEvent(activeStepObj.eventId, activeStepObj.ord, activeStepObj);
+    } else {
+      timeLeft = (activeStepObj.endMin * 60) - nowTotalSecs;
+      if (timeLeft < 0) timeLeft = 0;
+      updateDisplayOnly();
     }
   }
 
@@ -657,10 +754,8 @@
     unlockIOSMedia();
     pauseTimer();
     syncToCurrentClock(true);
-    if (timeLeft > 0) {
-      isRunning = true;
-      timerId = setInterval(tick, 500);
-    }
+    isRunning = true;
+    timerId = setInterval(tick, 500);
   }
 
   function pauseTimer() {
@@ -671,35 +766,40 @@
     }
   }
 
+  function returnToSchedule() {
+    unlockIOSMedia();
+    pauseTimer();
+    stopSpeech();
+    syncToCurrentClock(true);
+    isRunning = true;
+    timerId = setInterval(tick, 500);
+  }
+
   function nextStep(autoStart) {
     unlockIOSMedia();
     pauseTimer();
     stopSpeech();
     isManualBlock = true;
-    setReturnButtonVisible(true);
-    currentStep = (currentStep < stepsData.length) ? (currentStep + 1) : 1;
+    if (currentStep < stepsData.length) {
+      currentStep++;
+    } else {
+      currentStep = 1;
+    }
     var info = stepsData[currentStep - 1];
     timeLeft = info.mins * 60;
-    stepEndTimestamp = Date.now() + (timeLeft * 1000);
+    stepEndTimestamp = Date.now() + timeLeft * 1000;
     var badge = document.getElementById('step-badge');
     badge.className = "badge manual";
-    badge.innerText = "Avanço Manual • " + info.label;
+    badge.innerText = "Manual • Etapa " + currentStep + " (" + info.label + ")";
     document.getElementById('phase-title').innerText = info.title + " (" + info.start + " – " + info.end + ")";
+    updateReturnButton();
     updateDisplayOnly();
     renderScheduleList();
     if (autoStart) {
-      triggerEvent(info.eventId, info.ord);
+      triggerEvent(info.eventId, info.ord, info);
       isRunning = true;
       timerId = setInterval(tick, 500);
     }
-  }
-
-  function resetSchedule() {
-    unlockIOSMedia();
-    pauseTimer();
-    stopSpeech();
-    syncToCurrentClock(false);
-    document.getElementById('subtitle').innerText = "Sincronizado com a hora atual. Toque em 'Iniciar' para iniciar a contagem e o áudio.";
   }
 
   if ('speechSynthesis' in window) {
@@ -711,6 +811,7 @@
     } catch (e) {}
   }
 
+  // Sincroniza visualmente com a hora atual assim que a pagina abre
   syncToCurrentClock(false);
 </script>
 </body>
